@@ -14,7 +14,7 @@ def init_game():
         "players": [],             # list of dict: {name, pin, role, alive}
         "setup_temp_players": [],  # เก็บรายชื่อก่อนเริ่มเกม
         "current_idx": 0,          # index ของผู้เล่นที่กำลังถึงตา
-        "unlocked": False,         # สถานะปลดล็อกห้องด้วย PIN
+        "unlocked": False,         # สถานะปลดล็อกห้องด้วยรหัส
         "night_actions": {
             "wolf_target": None,
             "guard_target": None,
@@ -117,23 +117,23 @@ init_game()
 # ---------------------------------------------------------
 st.title("🐺 Werewolf: ห้องลับหมาป่า")
 if st.session_state.phase != "setup":
-    st.caption(f"รอบที่ {st.session_state.round} | ระบบ Pass-and-Play (ล็อกห้องด้วย PIN)")
+    st.caption(f"รอบที่ {st.session_state.round} | ระบบ Pass-and-Play (ล็อกห้องด้วยรหัส 1 ตัว)")
 
 # ---------------------------------------------------------
-# 1. PHASE: SETUP (เพิ่มผู้เล่นและตั้งรหัส PIN)
+# 1. PHASE: SETUP (เพิ่มผู้เล่นและตั้งรหัส 1 ตัว)
 # ---------------------------------------------------------
 if st.session_state.phase == "setup":
-    st.subheader("1. เพิ่มผู้เล่นและตั้งรหัส PIN 4 หลัก")
+    st.subheader("1. เพิ่มผู้เล่นและตั้งรหัส 1 ตัว")
     st.info("แนะนำให้เล่นอย่างน้อย 5 คนขึ้นไป (จะมี หมาป่า, หมอดู, บอดี้การ์ด, แม่มด, นายพราน, ชาวบ้าน)")
 
     with st.form("add_player_form", clear_on_submit=True):
-        col1, col2 = st.columns([2, 1])
+        col1, col2 = st.columns([3, 1])
         name = col1.text_input("ชื่อผู้เล่น")
-        pin = col2.text_input("รหัส PIN (4 หลัก)", type="password", max_chars=4)
+        pin = col2.text_input("รหัส (1 ตัว)", type="password", max_chars=1)
         submitted = st.form_submit_button("➕ เพิ่มผู้เล่น")
         if submitted:
-            if not name.strip() or len(pin) != 4:
-                st.warning("กรุณาใส่ชื่อและรหัส PIN ให้ครบ 4 หลักครับ")
+            if not name.strip() or len(pin) != 1:
+                st.warning("กรุณาใส่ชื่อและรหัส 1 ตัวครับ")
             elif any(p["name"] == name.strip() for p in st.session_state.setup_temp_players):
                 st.warning("มีชื่อนี้อยู่แล้ว กรุณาใช้ชื่ออื่น")
             else:
@@ -143,7 +143,7 @@ if st.session_state.phase == "setup":
         st.write(f"**รายชื่อผู้เล่น ({len(st.session_state.setup_temp_players)} คน):**")
         for idx, p in enumerate(st.session_state.setup_temp_players):
             c1, c2 = st.columns([4, 1])
-            c1.write(f"{idx+1}. {p['name']} (ล็อก PIN แล้ว 🔒)")
+            c1.write(f"{idx+1}. {p['name']} (ล็อกรหัสแล้ว 🔒)")
             if c2.button("ลบ", key=f"del_{idx}"):
                 st.session_state.setup_temp_players.pop(idx)
                 st.rerun()
@@ -198,13 +198,13 @@ elif st.session_state.phase == "role_reveal":
     st.info(f"ส่งเครื่องให้ **{player['name']}** เพื่อเข้าห้องดูบทบาทของตัวเอง")
 
     if not st.session_state.unlocked:
-        pin_input = st.text_input("ใส่รหัส PIN 4 หลักเพื่อปลดล็อกห้อง", type="password", max_chars=4, key=f"rev_pin_{idx}")
+        pin_input = st.text_input("ใส่รหัส 1 ตัวเพื่อปลดล็อกห้อง", type="password", max_chars=1, key=f"rev_pin_{idx}")
         if st.button("ปลดล็อกห้อง", type="primary"):
             if pin_input == player["pin"]:
                 st.session_state.unlocked = True
                 st.rerun()
             else:
-                st.error("รหัส PIN ไม่ถูกต้อง!")
+                st.error("รหัสไม่ถูกต้อง!")
     else:
         st.success(f"สวัสดี **{player['name']}**! บทบาทของคุณคือ:")
         st.markdown(f"<h1 style='text-align: center; color: #ff4b4b;'>{player['role']}</h1>", unsafe_allow_html=True)
@@ -238,13 +238,13 @@ elif st.session_state.phase == "night":
     st.info(f"ถึงตาของ **{player['name']}** — กรุณาส่งเครื่องให้เจ้าตัว")
 
     if not st.session_state.unlocked:
-        pin_input = st.text_input("ใส่รหัส PIN 4 หลักเพื่อเข้าห้องส่วนตัว", type="password", max_chars=4, key=f"night_pin_{idx}")
+        pin_input = st.text_input("ใส่รหัส 1 ตัวเพื่อเข้าห้องส่วนตัว", type="password", max_chars=1, key=f"night_pin_{idx}")
         if st.button("ปลดล็อกห้อง", type="primary"):
             if pin_input == player["pin"]:
                 st.session_state.unlocked = True
                 st.rerun()
             else:
-                st.error("รหัส PIN ไม่ถูกต้อง!")
+                st.error("รหัสไม่ถูกต้อง!")
     else:
         role = player["role"]
         st.write(f"ห้องส่วนตัวของ: **{player['name']}** (บทบาท: **{role}**)")
@@ -387,45 +387,4 @@ elif st.session_state.phase == "hunter_revenge":
 # 6. PHASE: DAY VOTE (คุยกันข้างนอกแล้วมากดโหวตประหาร)
 # ---------------------------------------------------------
 elif st.session_state.phase == "day_vote":
-    st.subheader(f"🗣️ ช่วงกลางวัน (วันที่ {st.session_state.round}) — พูดคุย & โหวตประหาร")
-    alive_names = [p["name"] for p in st.session_state.players if p["alive"]]
-    st.write(f"**ผู้เล่นที่ยังมีชีวิตอยู่ ({len(alive_names)} คน):** {', '.join(alive_names)}")
-
-    st.divider()
-    vote_target = st.selectbox("เลือกผู้ที่ถูกโหวตประหารออกจากหมู่บ้าน:", ["ข้ามการโหวต (ไม่มีคนถูกประหาร)"] + alive_names)
-    if st.button("⚖️ ยืนยันผลการโหวต", type="primary", use_container_width=True):
-        hunter_voted = None
-        if vote_target != "ข้ามการโหวต (ไม่มีคนถูกประหาร)":
-            for p in st.session_state.players:
-                if p["name"] == vote_target:
-                    p["alive"] = False
-                    if p["role"] == "นายพราน":
-                        hunter_voted = vote_target
-
-        if hunter_voted:
-            st.session_state.pending_hunter = hunter_voted
-            st.session_state.next_phase_after_hunter = "night"
-            st.session_state.phase = "hunter_revenge"
-        else:
-            if not check_win_condition():
-                st.session_state.round += 1
-                st.session_state.current_idx = get_next_alive_idx(0)
-                st.session_state.phase = "night"
-        st.rerun()
-
-# ---------------------------------------------------------
-# 7. PHASE: GAME OVER (สรุปผู้ชนะและเฉลยบทบาททั้งหมด)
-# ---------------------------------------------------------
-elif st.session_state.phase == "gameover":
-    st.balloons()
-    st.subheader("🏆 จบเกม!")
-    st.success(f"ผู้ชนะคือ: **{st.session_state.winner}**")
-
-    st.write("### 📜 เฉลยบทบาทผู้เล่นทั้งหมด")
-    for p in st.session_state.players:
-        status = "รอดชีวิต ✅" if p["alive"] else "เสียชีวิต 💀"
-        st.write(f"- **{p['name']}**: {p['role']} ({status})")
-
-    if st.button("🔄 เล่นใหม่อีกรอบ", type="primary", use_container_width=True):
-        reset_game()
-        st.rerun()
+    st.subheader(f
