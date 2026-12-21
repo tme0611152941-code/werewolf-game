@@ -4,12 +4,21 @@ import random
 st.set_page_config(page_title="Werewolf Room Game", page_icon="🐺", layout="centered")
 
 
+def reset_night_actions():
+    st.session_state.night_actions = {
+        "wolf_target": None,
+        "guard_target": None,
+        "witch_save": False,
+        "witch_poison": None,
+    }
+
+
 def init_game():
     defaults = {
-        "phase": "setup",
+        "phase": "setup",          # setup, role_reveal, night, morning, day_vote, hunter_revenge, gameover
         "round": 1,
-        "players": [],
-        "setup_temp_players": [],
+        "players": [],             # list of dict: {name, pin, role, alive, cursed_turned}
+        "setup_temp_players": [],  # เก็บรายชื่อ + รหัสก่อนเริ่มเกม
         "current_idx": 0,
         "unlocked": False,
         "night_actions": {
@@ -31,22 +40,77 @@ def init_game():
             st.session_state[k] = v
 
 
-def reset_game():
-    for key in list(st.session_state.keys()):
-        del st.session_state[key]
-    init_game()
+def start_new_round_same_players(role_counts):
+    """สุ่มบทบาทใหม่ให้รายชื่อและรหัสเดิม โดยไม่ล้างผู้เล่น"""
+    base_players = [
+        {"name": p["name"], "pin": p["pin"]}
+        for p in (
+            st.session_state.setup_temp_players
+            if st.session_state.setup_temp_players
+            else st.session_state.players
+        )
+    ]
+    roles = (
+        ["หมาป่า"] * role_counts["wolf"]
+        + ["ผู้ต้องสาป"] * role_counts["cursed"]
+        + ["หมอดู"] * role_counts["seer"]
+        + ["บอดี้การ์ด"] * role_counts["guard"]
+        + ["แม่มด"] * role_counts["witch"]
+        + ["นายพราน"] * role_counts["hunter"]
+        + ["ชาวบ้าน"] * role_counts["villager"]
+    )
+    random.shuffle(roles)
+
+    st.session_state.players = [
+        {
+            "name": p["name"],
+            "pin": p["pin"],
+            "role": r,
+            "alive": True,
+            "cursed_turned": False,
+        }
+        for p, r in zip(base_players, roles)
+    ]
+    st.session_state.round = 1
+    st.session_state.current_idx = 0
+    st.session_state.unlocked = False
+    st.session_state.last_guard_target = None
+    st.session_state.witch_potions = {"heal": True, "poison": True}
+    st.session_state.seer_result = None
+    st.session_state.morning_log = []
+    st.session_state.pending_hunter = None
+    st.session_state.next_phase_after_hunter = "day_vote"
+    st.session_state.winner = None
+    reset_night_actions()
+    st.session_state.phase = "role_reveal"
+
+
+def reset_all_players():
+    st.session_state.setup_temp_players = []
+    st.session_state.players = []
+    st.session_state.round = 1
+    st.session_state.current_idx = 0
+    st.session_state.unlocked = False
+    st.session_state.last_guard_target = None
+    st.session_state.witch_potions = {"heal": True, "poison": True}
+    st.session_state.seer_result = None
+    st.session_state.morning_log = []
+    st.session_state.pending_hunter = None
+    st.session_state.winner = None
+    reset_night_actions()
+    st.session_state.phase = "setup"
 
 
 def check_win_condition():
     alive_players = [p for p in st.session_state.players if p["alive"]]
     wolves = [p for p in alive_players if p["role"] == "หมาป่า"]
-    villagers = [p for p in alive_players if p["role"] != "หมาป่า"]
+    non_wolves = [p for p in alive_players if p["role"] != "หมาป่า"]
 
     if len(wolves) == 0:
         st.session_state.winner = "ฝ่ายชาวบ้าน (Village) 🎉"
         st.session_state.phase = "gameover"
         return True
-    if len(wolves) >= len(villagers):
+    if len(wolves) >= len(non_wolves):
         st.session_state.winner = "ฝ่ายหมาป่า (Werewolf) 🐺"
         st.session_state.phase = "gameover"
         return True
@@ -64,16 +128,27 @@ def get_next_alive_idx(start_idx):
 def resolve_night():
     na = st.session_state.night_actions
     dead_tonight = []
+    cursed_turned_names = []
 
     wolf_target = na["wolf_target"]
     guard_target = na["guard_target"]
     witch_save = na["witch_save"]
     witch_poison = na["witch_poison"]
 
+    # ตรวจสอบการถูกหมาป่ากัด
     if wolf_target:
-        if wolf_target != guard_target and not witch_save:
-            dead_tonight.append(wolf_target)
+        protected = (wolf_target == guard_target) or witch_save
+        if not protected:
+            target_player = next(p for p in st.session_state.players if p["name"] == wolf_target)
+            if target_player["role"] == "ผู้ต้องสาป" and not target_player["cursed_turned"]:
+                # กลายร่างเป็นหมาป่าแทนการตาย
+                target_player["role"] = "หมาป่า"
+                target_player["cursed_turned"] = True
+                cursed_turned_names.append(wolf_target)
+            else:
+                dead_tonight.append(wolf_target)
 
+    # ตรวจสอบการถูกยาพิษแม่มด (มีผลแม้คนนั้นถูกหมาป่ากัดหรือบอดี้การ์ดกันไว้)
     if witch_poison and witch_poison not in dead_tonight:
         dead_tonight.append(witch_poison)
 
@@ -81,8 +156,11 @@ def resolve_night():
     log = []
     hunter_died = None
 
+    if cursed_turned_names:
+        log.append("🌑 มีคำสาปเกิดขึ้นเมื่อคืน... **ผู้ต้องสาปถูกกัดและกลายร่างเป็นหมาป่าแล้ว!**")
+
     if not dead_tonight:
-        log.append("🌙 เมื่อคืนนี้สงบสุขมาก... **ไม่มีใครเสียชีวิต!**")
+        log.append("🌙 เมื่อคืนนี้... **ไม่มีใครเสียชีวิต!**")
     else:
         for name in dead_tonight:
             for p in st.session_state.players:
@@ -96,12 +174,7 @@ def resolve_night():
     st.session_state.pending_hunter = hunter_died
     st.session_state.next_phase_after_hunter = "day_vote"
 
-    st.session_state.night_actions = {
-        "wolf_target": None,
-        "guard_target": None,
-        "witch_save": False,
-        "witch_poison": None,
-    }
+    reset_night_actions()
     st.session_state.seer_result = None
     st.session_state.phase = "morning"
 
@@ -110,11 +183,14 @@ init_game()
 
 st.title("🐺 Werewolf: ห้องลับหมาป่า")
 if st.session_state.phase != "setup":
-    st.caption(f"รอบที่ {st.session_state.round} | ระบบ Pass-and-Play (ล็อกห้องด้วยรหัส 1 ตัว)")
+    st.caption(f"รอบที่ {st.session_state.round} | ระบบ Pass-and-Play (รหัส 1 ตัว)")
 
+# ---------------------------------------------------------
+# 1. SETUP
+# ---------------------------------------------------------
 if st.session_state.phase == "setup":
     st.subheader("1. เพิ่มผู้เล่นและตั้งรหัส 1 ตัว")
-    st.info("แนะนำให้เล่นอย่างน้อย 5 คนขึ้นไป (หมาป่า, หมอดู, บอดี้การ์ด, แม่มด, นายพราน, ชาวบ้าน)")
+    st.info("แนะนำให้เล่น 5 คนขึ้นไป (มี หมาป่า, ผู้ต้องสาป, หมอดู, บอดี้การ์ด, แม่มด, นายพราน, ชาวบ้าน)")
 
     with st.form("add_player_form", clear_on_submit=True):
         col1, col2 = st.columns([3, 1])
@@ -133,7 +209,7 @@ if st.session_state.phase == "setup":
         st.write(f"**รายชื่อผู้เล่น ({len(st.session_state.setup_temp_players)} คน):**")
         for idx, p in enumerate(st.session_state.setup_temp_players):
             c1, c2 = st.columns([4, 1])
-            c1.write(f"{idx+1}. {p['name']} (ล็อกรหัสแล้ว 🔒)")
+            c1.write(f"{idx + 1}. {p['name']} (ล็อกรหัสแล้ว 🔒)")
             if c2.button("ลบ", key=f"del_{idx}"):
                 st.session_state.setup_temp_players.pop(idx)
                 st.rerun()
@@ -144,44 +220,44 @@ if st.session_state.phase == "setup":
     if n >= 4:
         col1, col2, col3 = st.columns(3)
         num_wolf = col1.number_input("🐺 หมาป่า", 1, max(1, n // 2), value=1 if n < 7 else 2)
-        num_seer = col2.number_input("🔮 หมอดู", 0, 1, value=1)
-        num_guard = col3.number_input("🛡️ บอดี้การ์ด", 0, 1, value=1 if n >= 5 else 0)
+        num_cursed = col2.number_input("🌑 ผู้ต้องสาป", 0, 1, value=1 if n >= 5 else 0)
+        num_seer = col3.number_input("🔮 หมอดู", 0, 1, value=1)
 
         col4, col5, col6 = st.columns(3)
-        num_witch = col4.number_input("🧙‍♀️ แม่มด", 0, 1, value=1 if n >= 6 else 0)
-        num_hunter = col5.number_input("🔫 นายพราน", 0, 1, value=1 if n >= 7 else 0)
-        assigned = num_wolf + num_seer + num_guard + num_witch + num_hunter
+        num_guard = col4.number_input("🛡️ บอดี้การ์ด", 0, 1, value=1 if n >= 6 else 0)
+        num_witch = col5.number_input("🧙‍♀️ แม่มด", 0, 1, value=1 if n >= 7 else 0)
+        num_hunter = col6.number_input("🔫 นายพราน", 0, 1, value=1 if n >= 8 else 0)
+
+        assigned = num_wolf + num_cursed + num_seer + num_guard + num_witch + num_hunter
         num_villager = n - assigned
-        col6.metric("👨‍🌾 ชาวบ้าน", num_villager)
+        st.metric("👨‍🌾 ชาวบ้าน", num_villager)
 
         if num_villager < 0:
             st.error("จำนวนบทบาทพิเศษเกินจำนวนผู้เล่นครับ!")
         else:
             if st.button("🚀 เริ่มเกม & สุ่มบทบาท", type="primary", use_container_width=True):
-                roles = (
-                    ["หมาป่า"] * num_wolf
-                    + ["หมอดู"] * num_seer
-                    + ["บอดี้การ์ด"] * num_guard
-                    + ["แม่มด"] * num_witch
-                    + ["นายพราน"] * num_hunter
-                    + ["ชาวบ้าน"] * num_villager
+                start_new_round_same_players(
+                    {
+                        "wolf": num_wolf,
+                        "cursed": num_cursed,
+                        "seer": num_seer,
+                        "guard": num_guard,
+                        "witch": num_witch,
+                        "hunter": num_hunter,
+                        "villager": num_villager,
+                    }
                 )
-                random.shuffle(roles)
-                st.session_state.players = [
-                    {"name": p["name"], "pin": p["pin"], "role": r, "alive": True}
-                    for p, r in zip(st.session_state.setup_temp_players, roles)
-                ]
-                st.session_state.current_idx = 0
-                st.session_state.unlocked = False
-                st.session_state.phase = "role_reveal"
                 st.rerun()
     else:
         st.caption("เพิ่มผู้เล่นอย่างน้อย 4 คนเพื่อเริ่มเกมครับ")
 
+# ---------------------------------------------------------
+# 2. ROLE REVEAL
+# ---------------------------------------------------------
 elif st.session_state.phase == "role_reveal":
     idx = st.session_state.current_idx
     player = st.session_state.players[idx]
-    st.subheader(f"🔑 แจกบทบาทลับ ({idx+1}/{len(st.session_state.players)})")
+    st.subheader(f"🔑 แจกบทบาทลับ ({idx + 1}/{len(st.session_state.players)})")
     st.info(f"ส่งเครื่องให้ **{player['name']}** เพื่อเข้าห้องดูบทบาทของตัวเอง")
 
     if not st.session_state.unlocked:
@@ -196,7 +272,9 @@ elif st.session_state.phase == "role_reveal":
         st.success(f"สวัสดี **{player['name']}**! บทบาทของคุณคือ:")
         st.markdown(f"<h1 style='text-align: center; color: #ff4b4b;'>{player['role']}</h1>", unsafe_allow_html=True)
 
-        if player["role"] == "หมาป่า":
+        if player["role"] == "ผู้ต้องสาป":
+            st.caption("หากคืนไหนคุณโดนหมาป่ากัด (และไม่ถูกปกป้อง/ชุบ) คุณจะไม่ตาย แต่จะกลายร่างเป็นหมาป่าแทน")
+        elif player["role"] == "หมาป่า":
             other_wolves = [
                 p["name"]
                 for p in st.session_state.players
@@ -214,6 +292,9 @@ elif st.session_state.phase == "role_reveal":
                 st.session_state.phase = "night"
             st.rerun()
 
+# ---------------------------------------------------------
+# 3. NIGHT
+# ---------------------------------------------------------
 elif st.session_state.phase == "night":
     idx = st.session_state.current_idx
     player = st.session_state.players[idx]
@@ -238,6 +319,13 @@ elif st.session_state.phase == "night":
         action_done = False
 
         if role == "หมาป่า":
+            other_wolves = [
+                p["name"]
+                for p in st.session_state.players
+                if p["role"] == "หมาป่า" and p["name"] != player["name"] and p["alive"]
+            ]
+            if other_wolves:
+                st.caption(f"เพื่อนหมาป่าที่ยังมีชีวิต: {', '.join(other_wolves)}")
             st.write("🐺 **ภารกิจหมาป่า:** เลือกเหยื่อที่จะกำจัดในคืนนี้")
             if st.session_state.night_actions["wolf_target"]:
                 st.info(f"เพื่อนหมาป่าเลือก **{st.session_state.night_actions['wolf_target']}** ไว้แล้ว")
@@ -252,6 +340,7 @@ elif st.session_state.phase == "night":
                 target = st.selectbox("เลือกคนที่ต้องการส่อง:", alive_others, key="seer_sel")
                 if st.button("ส่องบทบาท", type="primary"):
                     target_role = next(p["role"] for p in st.session_state.players if p["name"] == target)
+                    # ผู้ต้องสาปที่ยังไม่กลายร่าง จะถูกตรวจว่าเป็นฝ่ายคนดี
                     is_wolf = "เป็น หมาป่า 🐺" if target_role == "หมาป่า" else "เป็น ฝ่ายคนดี 😇"
                     st.session_state.seer_result = f"ผลตรวจของ **{target}**: {is_wolf}"
                     st.rerun()
@@ -317,6 +406,9 @@ elif st.session_state.phase == "night":
                 resolve_night()
             st.rerun()
 
+# ---------------------------------------------------------
+# 4. MORNING
+# ---------------------------------------------------------
 elif st.session_state.phase == "morning":
     st.subheader(f"☀️ เช้าวันที่ {st.session_state.round}")
     for line in st.session_state.morning_log:
@@ -334,6 +426,9 @@ elif st.session_state.phase == "morning":
                 st.session_state.phase = "day_vote"
             st.rerun()
 
+# ---------------------------------------------------------
+# 5. HUNTER REVENGE
+# ---------------------------------------------------------
 elif st.session_state.phase == "hunter_revenge":
     hunter_name = st.session_state.pending_hunter
     st.subheader("🔫 สกิลพิเศษ: นัดสุดท้ายของนายพราน")
@@ -355,6 +450,9 @@ elif st.session_state.phase == "hunter_revenge":
                 st.session_state.phase = "day_vote"
         st.rerun()
 
+# ---------------------------------------------------------
+# 6. DAY VOTE
+# ---------------------------------------------------------
 elif st.session_state.phase == "day_vote":
     st.subheader(f"🗣️ ช่วงกลางวัน (วันที่ {st.session_state.round}) — พูดคุย & โหวตประหาร")
     alive_names = [p["name"] for p in st.session_state.players if p["alive"]]
@@ -382,6 +480,9 @@ elif st.session_state.phase == "day_vote":
                 st.session_state.phase = "night"
         st.rerun()
 
+# ---------------------------------------------------------
+# 7. GAME OVER
+# ---------------------------------------------------------
 elif st.session_state.phase == "gameover":
     st.balloons()
     st.subheader("🏆 จบเกม!")
@@ -390,8 +491,42 @@ elif st.session_state.phase == "gameover":
     st.write("### 📜 เฉลยบทบาทผู้เล่นทั้งหมด")
     for p in st.session_state.players:
         status = "รอดชีวิต ✅" if p["alive"] else "เสียชีวิต 💀"
-        st.write(f"- **{p['name']}**: {p['role']} ({status})")
+        turned_note = " (เคยเป็นผู้ต้องสาปแล้วกลายร่าง)" if p.get("cursed_turned") else ""
+        st.write(f"- **{p['name']}**: {p['role']}{turned_note} ({status})")
 
-    if st.button("🔄 เล่นใหม่อีกรอบ", type="primary", use_container_width=True):
-        reset_game()
+    st.divider()
+    n = len(st.session_state.players)
+    st.write("### 🔁 เล่นต่อทันที (เก็บชื่อ + รหัสเดิม)")
+    c1, c2, c3 = st.columns(3)
+    num_wolf = c1.number_input("หมาป่า", 1, max(1, n // 2), value=1 if n < 7 else 2, key="rem_wolf")
+    num_cursed = c2.number_input("ผู้ต้องสาป", 0, 1, value=1 if n >= 5 else 0, key="rem_cursed")
+    num_seer = c3.number_input("หมอดู", 0, 1, value=1, key="rem_seer")
+
+    c4, c5, c6 = st.columns(3)
+    num_guard = c4.number_input("บอดี้การ์ด", 0, 1, value=1 if n >= 6 else 0, key="rem_guard")
+    num_witch = c5.number_input("แม่มด", 0, 1, value=1 if n >= 7 else 0, key="rem_witch")
+    num_hunter = c6.number_input("นายพราน", 0, 1, value=1 if n >= 8 else 0, key="rem_hunter")
+
+    assigned = num_wolf + num_cursed + num_seer + num_guard + num_witch + num_hunter
+    num_villager = n - assigned
+
+    if num_villager < 0:
+        st.error("จำนวนบทบาทพิเศษเกินจำนวนผู้เล่นครับ!")
+    else:
+        if st.button("⚡ สุ่มบทบาทใหม่ & เล่นต่อทันที", type="primary", use_container_width=True):
+            start_new_round_same_players(
+                {
+                    "wolf": num_wolf,
+                    "cursed": num_cursed,
+                    "seer": num_seer,
+                    "guard": num_guard,
+                    "witch": num_witch,
+                    "hunter": num_hunter,
+                    "villager": num_villager,
+                }
+            )
+            st.rerun()
+
+    if st.button("🗑️ ล้างรายชื่อทั้งหมด (เริ่มใหม่หมด)", use_container_width=True):
+        reset_all_players()
         st.rerun()
